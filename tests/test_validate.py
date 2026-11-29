@@ -116,3 +116,16 @@ def test_tiny_field_is_caught(con):
     con.execute("DELETE FROM raw_results WHERE round = 2 AND CAST(substr(driver_id,2) AS INT) > 8")
     report = validate.run(con)
     assert "field_size_plausible" in _names(report)
+
+
+def test_a_race_later_today_is_not_counted_as_missing_its_results(con):
+    """On race day the race has not run until its start time, so no results
+    yet is expected, not a gap."""
+    con.execute(
+        "INSERT INTO raw_races (season, round, race_name, race_date, race_start_utc) VALUES "
+        "(2026, 1, 'Earlier', current_date - 7, now()::TIMESTAMP - INTERVAL 7 DAY), "
+        "(2026, 2, 'Later today', current_date, now()::TIMESTAMP + INTERVAL 2 HOUR)"
+    )
+    found = validate.every_race_has_results(con)
+    assert len(found) == 1
+    assert found[0].sample["race_name"].tolist() == ["Earlier"]

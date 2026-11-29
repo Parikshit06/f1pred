@@ -126,7 +126,7 @@ def every_race_has_results(con) -> list[Finding]:
         FROM raw_races r
         LEFT JOIN raw_results res USING (season, round)
         WHERE res.driver_id IS NULL
-          AND r.race_date <= current_date
+          AND coalesce(r.race_start_utc, r.race_date::TIMESTAMP) < now()::TIMESTAMP
         ORDER BY r.season, r.round
         """,
     )
