@@ -936,3 +936,23 @@ def test_the_lead_names_whoever_is_second_on_points_now():
     ]
     text = report.championship_lede(_outlook(drivers=drivers, lead=123, clinch_in=0, clinched=True))
     assert "a lead of 123 points over Russell" in text
+
+
+def test_after_the_race_cars_cross_in_finishing_order_and_retirements_stay():
+    rows = [
+        {"short": "Antonelli", "team": "mercedes", "p_win": 0.53, "finished": 5},
+        {"short": "Norris", "team": "mclaren", "p_win": 0.31, "finished": 1},
+        {"short": "Leclerc", "team": "ferrari", "p_win": 0.10, "finished": 18, "retired": True},
+    ]
+    html = rr.win_track(rows, finished=True)
+    order = dict(re.findall(r"--p:[\d.]+; --i:(\d); --f:(\d+)", html))
+    assert order["1"] == "0", "the winner crosses first"
+    assert order["0"] == "1"
+    assert "class='wrow dnf'" in html and ">DNF<" in html
+    assert html.count("class='trail'") == 3
+    assert "ffin won'>P1<" in html
+
+
+def test_before_the_race_there_is_no_finish_to_run():
+    html = rr.win_track([{"short": "Norris", "team": "mclaren", "p_win": 0.3}])
+    assert "trail" not in html and "cross the line" not in html

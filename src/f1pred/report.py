@@ -60,6 +60,19 @@ def actual_result(season: int, rnd: int) -> dict[str, int]:
     return {d: int(pos) for d, pos in rows}
 
 
+def retired_drivers(season: int, rnd: int) -> set[str]:
+    """Drivers who did not finish the race (their classified place still counts
+    in the result, but they never crossed the line)."""
+    if not database_exists():
+        return set()
+    with connect(read_only=True) as con:
+        rows = con.execute(
+            "SELECT driver_id FROM raw_results WHERE season = ? AND round = ? AND dnf",
+            [season, rnd],
+        ).fetchall()
+    return {d for (d,) in rows}
+
+
 def _step_key(p: dict) -> tuple[str, str]:
     """(stage, label) for one logged forecast, in the reader's terms."""
     meta = p.get("meta") or {}
@@ -283,7 +296,7 @@ def _by_expected_finish(rows: list[dict]) -> list[dict]:
     return rows
 
 
-def _board_rows(prediction: dict, finished: dict[str, int]) -> list[dict]:
+def _board_rows(prediction: dict, finished: dict[str, int], retired: set[str] | None = None) -> list[dict]:
     """Every driver, most likely winner first.
 
     field_probs has the whole field (with explanations in newer forecasts) but
@@ -300,6 +313,7 @@ def _board_rows(prediction: dict, finished: dict[str, int]) -> list[dict]:
             row["name"] = board[f["driver_id"]].get("name", row.get("name"))
         if finished:
             row["finished"] = finished.get(f.get("driver_id"))
+            row["retired"] = f.get("driver_id") in (retired or set())
         rows.append(row)
     return rows
 
@@ -360,6 +374,7 @@ def build(prediction: dict | None = None, archived: bool = False) -> str:
     history = race_history()
     generated = rr.utcnow()
     finished: dict[str, int] = {}
+    retired: set[str] = set()
     stage = None
     if prediction:
         if prediction.get("generated_at_utc"):
@@ -369,6 +384,8 @@ def build(prediction: dict | None = None, archived: bool = False) -> str:
                 pass
         if prediction.get("season") and prediction.get("round"):
             finished = actual_result(int(prediction["season"]), int(prediction["round"]))
+            if finished:
+                retired = retired_drivers(int(prediction["season"]), int(prediction["round"]))
         stage = "result" if finished else weekend_stage(prediction)
 
     s: list[str] = [
@@ -377,7 +394,7 @@ def build(prediction: dict | None = None, archived: bool = False) -> str:
     ]
 
     # ---- masthead: race, status, the forecast itself -----------------------
-    rows = _board_rows(prediction, finished) if prediction else []
+    rows = _board_rows(prediction, finished, retired) if prediction else []
     s.append("<header class='mast'>")
     if not archived:
         s.append(ABOUT)

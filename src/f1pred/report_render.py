@@ -475,6 +475,18 @@ footer a{color:var(--ink-2); white-space:nowrap}
 .carsvg{width:40px; height:16px; fill:var(--tc,var(--ink)); flex:none}
 .carsvg .w{fill:var(--ink-3)}
 @keyframes drive{from{transform:translateX(-40px); opacity:0}}
+/* After the race: a trail marks the forecast, then the cars cross the line in
+   the order they finished and each result appears as its car arrives. */
+.wins.fin .trail{position:absolute; left:0; bottom:10px; height:2px; border-radius:2px;
+  width:calc(40px + (100% - 52px) * var(--p)); background:var(--tc,var(--ink)); opacity:.4}
+.wins.fin .wrow:not(.dnf) .carpos{
+  animation:drive 1.1s var(--ease) backwards, finish .9s cubic-bezier(.55,0,.8,.4) forwards;
+  animation-delay:calc(var(--i) * 70ms + 150ms), calc(1.7s + var(--f) * 280ms)}
+@keyframes finish{to{left:calc(100% - 46px)}}
+.wins.fin .ffin{animation:pop .35s var(--ease) backwards; animation-delay:calc(2.5s + var(--f) * 280ms)}
+.wins.fin .dnf .carpos{opacity:.45}
+.ffin.won{font-weight:700; color:var(--ink)}
+@keyframes pop{from{opacity:0; transform:scale(.6)}}
 .waxis{padding-top:2px}
 .waxis .wtrack{height:14px; border:0}
 .waxis .wtrack i{position:absolute; top:0; font-style:normal; font-family:var(--mono); font-size:10px;
@@ -483,6 +495,7 @@ footer a{color:var(--ink-2); white-space:nowrap}
 @media (max-width:480px){
   .wrow{grid-template-columns:92px 1fr 36px; gap:8px}
   .wins.fin .wrow{grid-template-columns:88px 1fr 34px 36px; gap:6px}
+  .whead .fr{font-size:10px}
   .wname{font-size:.84rem; padding-left:6px}
   .carsvg{width:32px; height:13px}
   .waxis .wtrack i:nth-child(even){display:none}
@@ -626,6 +639,8 @@ section.part{padding-block:40px 30px}
 
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation:none!important; transition:none!important}
+  /* No race to watch: the cars that finished are shown already over the line. */
+  .wins.fin .wrow:not(.dnf) .carpos{left:calc(100% - 46px)}
 }
 """
 
@@ -741,10 +756,21 @@ CAR = (
 
 def win_track(rows: list[dict], finished: bool = False, n: int = 8) -> str:
     """The contenders as cars on a straight, in the table's order: how far a
-    car has come is its chance to win, and the chequered flag is 100%."""
+    car has come is its chance to win, and the chequered flag is 100%.
+
+    Once the race has run, the cars then cross the line in the order they
+    finished, each result appearing as it does, and a trail stays at the
+    chance the forecast gave. A car that retired stays where it was."""
     lead = rows[:n]
     if not lead:
         return ""
+    # Finishing order among the cars shown, which sets when each one crosses.
+    placed = sorted(
+        (r.get("finished"), i)
+        for i, r in enumerate(lead)
+        if isinstance(r.get("finished"), (int, float)) and not r.get("retired")
+    )
+    crossing = {i: k for k, (_, i) in enumerate(placed)}
     grid = "".join(f"<i class='gl' style='--q:{q}'></i>" for q in (0.25, 0.5, 0.75))
     out = [
         f"<div class='wins{' fin' if finished else ''}'>"
@@ -754,14 +780,20 @@ def win_track(rows: list[dict], finished: bool = False, n: int = 8) -> str:
     for i, r in enumerate(lead):
         p = min(max(float(r.get("p_win") or 0), 0.0), 1.0)
         fin = r.get("finished")
+        order = crossing.get(i, len(lead))
         out.append(
-            f"<div class='wrow' style='--tc:{team_colour(r.get('team'))}; --p:{p:.3f}; --i:{i}'>"
+            f"<div class='wrow{' dnf' if finished and r.get('retired') else ''}' "
+            f"style='--tc:{team_colour(r.get('team'))}; --p:{p:.3f}; --i:{i}; --f:{order}'>"
             f"<span class='wname'>{esc(r.get('short') or r.get('name', ''))}</span>"
-            f"<span class='wtrack'>{grid}<i class='flag'></i><span class='carpos'>{CAR}</span></span>"
+            f"<span class='wtrack'>{grid}<i class='flag'></i>"
+            + ("<i class='trail'></i>" if finished else "")
+            + f"<span class='carpos'>{CAR}</span></span>"
             f"<b class='fr'>{pct(p, 0)}</b>"
             + (
                 (
-                    f"<span class='fr ffin'>P{int(fin)}</span>"
+                    "<span class='fr ffin'>DNF</span>"
+                    if r.get("retired")
+                    else f"<span class='fr ffin{' won' if int(fin) == 1 else ''}'>P{int(fin)}</span>"
                     if isinstance(fin, (int, float))
                     else "<span class='fr ffin'>&middot;</span>"
                 )
@@ -775,7 +807,14 @@ def win_track(rows: list[dict], finished: bool = False, n: int = 8) -> str:
         f"<div class='wrow waxis'><span></span><span class='wtrack'>{ticks}</span></div>"
         "<p class='fnote'>Listed by chance to win. Each percentage is how often that driver won "
         "in 10,000 simulated races, averaged with the model's direct estimate. "
-        "The nearer a car is to the chequered flag, the likelier the win.</p></div>"
+        "The nearer a car is to the chequered flag, the likelier the win."
+        + (
+            " Then the cars cross the line in the order they finished, and the line behind each "
+            "marks the chance it was given."
+            if finished
+            else ""
+        )
+        + "</p></div>"
     )
     return "".join(out)
 
