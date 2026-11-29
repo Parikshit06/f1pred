@@ -315,7 +315,8 @@ def fetch_entries(
 # Ingest
 # ---------------------------------------------------------------------------
 def _races_needing_a_grid(season: int, horizon_days: float) -> pd.DataFrame:
-    """Completed races whose jolpica grid is missing, plus races about to run."""
+    """Completed races whose jolpica grid is missing or whose stored OpenF1 grid
+    names a driver who did not race, plus races about to run."""
     now = datetime.now(UTC).replace(tzinfo=None)
     with connect(read_only=True) as con:
         return con.execute(
@@ -324,7 +325,12 @@ def _races_needing_a_grid(season: int, horizon_days: float) -> pd.DataFrame:
                    count(r.driver_id) AS n_results,
                    count(r.grid) AS n_grid,
                    (SELECT count(*) FROM raw_openf1_grid g
-                     WHERE g.season = ra.season AND g.round = ra.round) AS n_openf1
+                     WHERE g.season = ra.season AND g.round = ra.round) AS n_openf1,
+                   (SELECT count(*) FROM raw_openf1_grid g
+                     WHERE g.season = ra.season AND g.round = ra.round
+                       AND g.driver_id NOT IN (SELECT x.driver_id FROM raw_results x
+                                               WHERE x.season = ra.season AND x.round = ra.round)
+                   ) AS n_foreign
             FROM raw_races ra
             LEFT JOIN raw_results r USING (season, round)
             WHERE ra.season = ? AND ra.race_start_utc IS NOT NULL
@@ -354,11 +360,14 @@ def ingest(seasons: list[int], horizon_days: float = 7.0, force: bool = False) -
         if races.empty:
             continue
         upcoming = races[pd.to_datetime(races["race_start_utc"]) > pd.Timestamp(now) - timedelta(hours=6)]
-        missing = races[(races["n_results"] > 0) & (races["n_grid"] < races["n_results"])]
+        # A grid stored with a driver who did not race was matched wrongly (a
+        # debutant on an old car number) and is read again with today's matching.
+        done = races["n_results"] > 0
+        missing = races[done & ((races["n_grid"] < races["n_results"]) | (races["n_foreign"] > 0))]
         targets = pd.concat([missing, upcoming.head(1)]).drop_duplicates("round")
         if not force:
             # A completed race with an OpenF1 grid already stored is settled.
-            settled = (targets["n_results"] > 0) & (targets["n_openf1"] > 0)
+            settled = (targets["n_results"] > 0) & (targets["n_openf1"] > 0) & (targets["n_foreign"] == 0)
             targets = targets[~settled | targets["round"].isin(upcoming["round"].head(1))]
         if targets.empty:
             continue

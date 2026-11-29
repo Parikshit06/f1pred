@@ -361,3 +361,36 @@ def test_standings_read_before_jolpica_updated_them_are_caught(con):
     con.execute("UPDATE raw_standings SET points = 51 WHERE round = 2 AND driver_id = 'a'")
     con.execute("UPDATE raw_standings SET points = 43 WHERE round = 2 AND driver_id = 'b'")
     assert jolpica.standings_behind_results(con, 2026) == set()
+
+
+def test_a_finished_race_whose_openf1_grid_names_a_non_starter_is_read_again(tmp_path, monkeypatch):
+    """Brazil 2026: Camara's #51 was matched to Fittipaldi before Camara was
+    known. The race had results and an OpenF1 grid, so it counted as settled
+    and the wrong row stayed. A stored grid naming someone who did not race
+    marks the race for another read."""
+    from datetime import UTC, datetime, timedelta
+
+    from f1pred import config
+    from f1pred.ingest import openf1
+
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "f1.duckdb")
+    store.init_db()
+    start = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=5)
+    with store.connect() as c:
+        c.execute(
+            "INSERT INTO raw_races (season, round, race_start_utc) VALUES (2026, 20, ?), (2026, 19, ?)",
+            [start, start - timedelta(days=7)],
+        )
+        c.execute(
+            "INSERT INTO raw_results (season, round, driver_id, grid, position) VALUES "
+            "(2026, 20, 'rafael_camara', 11, 20), (2026, 20, 'norris', 1, 1), "
+            "(2026, 19, 'norris', 1, 1)"
+        )
+        c.execute(
+            "INSERT INTO raw_openf1_grid (season, round, driver_id, driver_number, position, fetched_at_utc) "
+            "VALUES (2026, 20, 'pietro_fittipaldi', 51, 11, now()), (2026, 20, 'norris', 4, 1, now()), "
+            "(2026, 19, 'norris', 4, 1, now())"
+        )
+    races = openf1._races_needing_a_grid(2026, 0).set_index("round")
+    assert races.loc[20, "n_foreign"] == 1
+    assert races.loc[19, "n_foreign"] == 0
