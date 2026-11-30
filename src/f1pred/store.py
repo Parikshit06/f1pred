@@ -147,6 +147,19 @@ CREATE TABLE IF NOT EXISTS raw_session_pace (
 -- Official starting grid from OpenF1, used when jolpica's results carry no grid
 -- (it lags, and before the race it has none at all). Raw as fetched, mapped to
 -- driver_id; weekend.starting_grid() decides whether it is trustworthy.
+-- Each driver's best qualifying lap from OpenF1, kept only for races where
+-- jolpica published the qualifying order without lap times (Qatar 2026). The
+-- gap to pole is built from jolpica's time where it has one, else this.
+CREATE TABLE IF NOT EXISTS raw_openf1_quali (
+    season          INTEGER NOT NULL,
+    round           INTEGER NOT NULL,
+    driver_id       VARCHAR NOT NULL,
+    best_ms         BIGINT,
+    session_key     INTEGER,
+    fetched_at_utc  TIMESTAMP NOT NULL,
+    PRIMARY KEY (season, round, driver_id)
+);
+
 CREATE TABLE IF NOT EXISTS raw_openf1_grid (
     season          INTEGER NOT NULL,
     round           INTEGER NOT NULL,

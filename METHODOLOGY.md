@@ -39,6 +39,7 @@ and -0.414 (-0.667 to -0.154) after it. Both are clearly better.
 |---|---|
 | [jolpica-f1](https://github.com/jolpica/jolpica-f1) | results, qualifying, sprints, standings, calendar |
 | [OpenF1](https://openf1.org) | the official starting grid (penalties applied) and per-session entry lists, 2023+ |
+| [OpenF1](https://openf1.org) | qualifying lap times, only for a race jolpica published without them (Qatar 2026), so the gap to pole is never blank |
 | [OpenF1](https://openf1.org) | practice pace: per-driver aggregates of FP1-FP3 laps (fetched with [FastF1](https://github.com/theOehrly/Fast-F1) before October 2026), and the sprint qualifying classification |
 
 Everything lands in DuckDB. `raw_*` tables hold what the sources returned, and

@@ -229,9 +229,11 @@ def _load() -> Raw:
 
         quali = con.execute(
             """
-            SELECT season, round, driver_id, constructor_id,
-                   position AS quali_position, q1_ms, q2_ms, q3_ms, best_ms
-            FROM raw_qualifying
+            SELECT q.season, q.round, q.driver_id, q.constructor_id,
+                   q.position AS quali_position, q.q1_ms, q.q2_ms, q.q3_ms,
+                   coalesce(q.best_ms, o.best_ms) AS best_ms
+            FROM raw_qualifying q
+            LEFT JOIN raw_openf1_quali o USING (season, round, driver_id)
             """
         ).fetchdf()
 

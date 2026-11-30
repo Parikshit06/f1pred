@@ -434,3 +434,97 @@ def ingest(seasons: list[int], horizon_days: float = 7.0, force: bool = False) -
                     log_ingest(con, "openf1", scope, "failed", repr(exc)[:400])
                 log.warning("openf1 %d r%d failed: %s", season, rnd, exc)
     return counts
+
+
+# ---------------------------------------------------------------------------
+# Qualifying times, where jolpica has the order but no laps
+# ---------------------------------------------------------------------------
+def _races_without_quali_times(season: int) -> pd.DataFrame:
+    with connect(read_only=True) as con:
+        return con.execute(
+            """
+            SELECT q.round, ra.race_start_utc
+            FROM raw_qualifying q JOIN raw_races ra USING (season, round)
+            WHERE q.season = ?
+              AND NOT EXISTS (SELECT 1 FROM raw_openf1_quali o
+                              WHERE o.season = q.season AND o.round = q.round)
+            GROUP BY ALL
+            HAVING count(q.best_ms) = 0
+            ORDER BY q.round
+            """,
+            [season],
+        ).fetchdf()
+
+
+def best_lap_ms(duration) -> int | None:
+    """OpenF1 gives one time per part of qualifying (Q1, Q2, Q3), or one number."""
+    times = duration if isinstance(duration, list) else [duration]
+    laps = [float(x) for x in times if isinstance(x, (int, float)) and x > 0]
+    return round(min(laps) * 1000) if laps else None
+
+
+def fetch_quali_times(
+    client: RateLimitedSession, weekend: pd.DataFrame, season: int, rnd: int, lookup: pd.DataFrame
+) -> pd.DataFrame:
+    """Best qualifying lap per driver from OpenF1's classification. Always read
+    fresh: a result read before OpenF1 had filled it in must not be kept."""
+    quali = weekend[weekend["code"] == "Q"]
+    if quali.empty:
+        return pd.DataFrame()
+    session = quali.iloc[0]
+    key = int(session["session_key"])
+    rows = client.get_json(
+        f"{config.OPENF1_BASE}/session_result?session_key={key}", refresh=True, not_found=[]
+    )
+    drivers = fetch_session_drivers(client, session, season, lookup, refresh=True)
+    ids = dict(zip(drivers["driver_number"], drivers["driver_id"]))
+    out = [
+        {
+            "season": season,
+            "round": rnd,
+            "driver_id": ids[r.get("driver_number")],
+            "best_ms": best_lap_ms(r.get("duration")),
+        }
+        for r in rows or []
+        if r.get("driver_number") in ids
+    ]
+    df = pd.DataFrame(out)
+    if df.empty or df["best_ms"].notna().sum() == 0:
+        return pd.DataFrame()
+    return df.assign(session_key=key, fetched_at_utc=datetime.now(UTC).replace(tzinfo=None))
+
+
+def ingest_quali_times(seasons: list[int]) -> int:
+    """Fill in qualifying times for races jolpica published without them."""
+    client = http()
+    stored = 0
+    for season in seasons:
+        if season < config.OPENF1_FIRST_SEASON:
+            continue
+        races = _races_without_quali_times(season)
+        if races.empty:
+            continue
+        try:
+            all_sessions = sessions(client, season, refresh=season == config.CURRENT_SEASON)
+            lookup = driver_lookup(season)
+        except Exception as exc:  # noqa: BLE001 (a fallback source must never stop the run)
+            log.warning("openf1 %d: sessions unavailable (%s)", season, exc)
+            continue
+        for race in races.itertuples():
+            rnd, scope = int(race.round), f"{season}:{int(race.round)}"
+            try:
+                times = fetch_quali_times(
+                    client, weekend_sessions(all_sessions, race.race_start_utc), season, rnd, lookup
+                )
+                with connect() as con:
+                    if times.empty:
+                        log_ingest(con, "openf1_quali", scope, "empty", "no qualifying times yet")
+                        continue
+                    stored += upsert(con, "raw_openf1_quali", times, ["season", "round", "driver_id"])
+                    log_ingest(con, "openf1_quali", scope, "ok", f"{len(times)} drivers")
+                log.info("openf1 %d r%-2d: qualifying times for %d drivers", season, rnd, len(times))
+            except Exception as exc:  # noqa: BLE001
+                with connect() as con:
+                    log_ingest(con, "openf1_quali", scope, "failed", repr(exc)[:400])
+                log.warning("openf1 qualifying times %d r%d failed: %s", season, rnd, exc)
+    return stored

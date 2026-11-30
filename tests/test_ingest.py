@@ -394,3 +394,41 @@ def test_a_finished_race_whose_openf1_grid_names_a_non_starter_is_read_again(tmp
     races = openf1._races_needing_a_grid(2026, 0).set_index("round")
     assert races.loc[20, "n_foreign"] == 1
     assert races.loc[19, "n_foreign"] == 0
+
+
+def test_openf1_qualifying_times_read_the_best_of_each_part():
+    from f1pred.ingest import openf1
+
+    assert openf1.best_lap_ms([82.557, 82.079, 81.695]) == 81695
+    assert openf1.best_lap_ms([83.1, None, None]) == 83100
+    assert openf1.best_lap_ms(84.2) == 84200
+    assert openf1.best_lap_ms([None, None]) is None
+
+
+def test_a_race_without_qualifying_times_takes_them_from_openf1(tmp_path, monkeypatch):
+    """Qatar 2026: jolpica had the qualifying order but no laps, so every gap to
+    pole was blank and the race forecast leaned on the wrong things. The race
+    is listed for OpenF1, and its times then fill the gap."""
+    from f1pred import config, features
+    from f1pred.ingest import openf1
+
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "f1.duckdb")
+    store.init_db()
+    with store.connect() as c:
+        c.execute(
+            "INSERT INTO raw_races (season, round, race_start_utc) VALUES (2026, 22, now()), (2026, 21, now())"
+        )
+        c.execute(
+            "INSERT INTO raw_qualifying (season, round, driver_id, position, best_ms) VALUES "
+            "(2026, 22, 'russell', 1, NULL), (2026, 22, 'antonelli', 2, NULL), "
+            "(2026, 21, 'antonelli', 1, 93893)"
+        )
+    assert openf1._races_without_quali_times(2026)["round"].tolist() == [22]
+    with store.connect() as c:
+        c.execute(
+            "INSERT INTO raw_openf1_quali (season, round, driver_id, best_ms, fetched_at_utc) VALUES "
+            "(2026, 22, 'russell', 81695, now()), (2026, 22, 'antonelli', 81823, now())"
+        )
+    assert openf1._races_without_quali_times(2026).empty
+    quali = features._load().quali.set_index(["round", "driver_id"])["best_ms"]
+    assert quali[(22, "russell")] == 81695 and quali[(21, "antonelli")] == 93893

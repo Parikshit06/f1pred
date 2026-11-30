@@ -153,8 +153,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "ingest-openf1":
         from .ingest import openf1
 
-        counts = openf1.ingest(_parse_seasons(args.seasons), force=args.force)
-        print(f"openf1: {counts['grid']} grid rows, {counts['entries']} entry rows")
+        seasons = _parse_seasons(args.seasons)
+        counts = openf1.ingest(seasons, force=args.force)
+        times = openf1.ingest_quali_times(seasons)
+        print(f"openf1: {counts['grid']} grid rows, {counts['entries']} entry rows, {times} qualifying times")
         return 0
 
     if args.command == "ingest-practice":
